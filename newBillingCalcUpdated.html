@@ -2419,6 +2419,12 @@ function kcTimeToMinutes(s)
   return h * 60 + min;
 }
 
+// round to nearest 15 minute interval
+function round15(t)
+{
+	return Math.round(t / 15) * 15;
+}
+
 function kcDateToIso(s)
 {
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((s || "").trim());
@@ -2463,13 +2469,16 @@ function kcCleanRecords(rows)
     else if(rl === "holiday") status = "holiday";
     else { stats.invalid.push(who + ": unrecognized attendance reason '" + reason + "'"); continue; }
 
-    const key = family + "|" + child + "|" + date;
+    const key = family + "|" + child + "|" + date + "|" + start + "|" + end;
     const sig = status + "|" + start + "|" + end;
     if(seen.has(key))
     {
-      if(seen.get(key).sig === sig) stats.duplicates++;
-      else { stats.conflicts.push(who + ": conflicting rows in file, first one kept"); }
-      continue;
+      if(seen.get(key).sig === sig) 
+	  {
+		stats.duplicates++;
+		stats.conflicts.push(who + ": duplicated row in file, first one kept"); 
+		continue;
+	  }
     }
     seen.set(key, { sig, rec: { family, child, date, status, start, end } });
   }
@@ -2569,6 +2578,17 @@ function kcMostCommon(arr)
   const c = new Map(); arr.forEach(v => c.set(v, (c.get(v) || 0) + 1));
   let best = null, n = 0; c.forEach((k, v) => { if(k > n){ best = v; n = k; } });
   return best;
+}
+
+function mostCommon (times, tieBreak) 
+{
+    const counts = new Map();
+    for (const t of times) 
+	{
+        const rounded = round15(t);
+        counts.set(rounded, (counts.get(rounded) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || tieBreak(a[0], b[0]))[0]?.[0];
 }
 
 /* ------------------------- project-state helpers ---------------------- */
@@ -2804,8 +2824,17 @@ async function kcRunImport(text, fileName)
     }
     if(!items.length) continue;
     const att = p.group.records.filter(r => r.status === "attended");
-    const defStart = att.length ? kcMostCommon(att.map(r => r.start)) : 7 * 60;
-    const defEnd = att.length ? kcMostCommon(att.map(r => r.end)) : 15 * 60;
+	//
+	
+	/* original logic
+    const defStart = att.length ? kcMostCommon(att.map(r => r.start)) : 450;
+    const defEnd = att.length ? kcMostCommon(att.map(r => r.end)) : 1050;
+	*/
+	// Replaced logic for most common start and end times
+	const defStart = att.length ? mostCommon(att.map(r => r.start), (a, b) => a - b) : 450; // default start 7:30am
+	const defEnd = att.length ? mostCommon(att.map(r => r.end).filter(t => round15(t) > defStart),(a, b) => b - a) ?? 1050 : 1050; // default end 5:30 pm
+	
+	//
     const entries = await kcExceptionsDialog(label, items, defStart, defEnd);
     if(entries === null) return;
     report.skippedExceptions += items.length - entries.length;
